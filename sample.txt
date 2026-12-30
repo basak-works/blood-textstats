@@ -1,0 +1,6 @@
+Blood is a new systems language.
+It compiles to native code, checks ownership,
+and ships with an agent-first guide.
+
+This tiny counter reads a file or stdin
+and reports lines, words, chars and bytes.

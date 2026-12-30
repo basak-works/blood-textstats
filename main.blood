@@ -1,0 +1,130 @@
+namespace blood_textstats
+
+// textstats — a tiny, honest `wc`-style counter written in Blood.
+// Reads one UTF-8 file, or stdin when no file is given, and reports
+// lines, words, characters, bytes, and the longest line.
+
+@derive(Copy)
+pub struct Stats {
+    pub lines: u64,
+    pub words: u64,
+    pub chars: u64,
+    pub bytes: u64,
+    pub longest_line: u64,
+}
+
+fn is_space(c: u32) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+pub fn analyze(text: str) -> Stats {
+    let lines: u64 = 0
+    let words: u64 = 0
+    let chars: u64 = 0
+    let longest: u64 = 0
+    let current: u64 = 0
+    let in_word = false
+    for c in text.chars() {
+        chars += 1
+        if c == 10 {
+            lines += 1
+            if current > longest { longest = current }
+            current = 0
+        } else if c == 13 {
+            // CR of a CRLF pair: not part of the visible line.
+        } else {
+            current += 1
+        }
+        if is_space(c) {
+            in_word = false
+        } else if !in_word {
+            in_word = true
+            words += 1
+        }
+    }
+    if current > longest { longest = current }
+    if chars > 0 && !text.ends_with("\n") { lines += 1 }
+    Stats { lines, words, chars, bytes: text.len(), longest_line: longest }
+}
+
+pub fn format_stats(label: str, s: Stats) -> str {
+    "textstats: $label\n  lines        ${s.lines}\n  words        ${s.words}\n  chars        ${s.chars}\n  bytes        ${s.bytes}\n  longest line ${s.longest_line}\n"
+}
+
+pub fn usage() -> str {
+    "usage: textstats [FILE]\n  Count lines, words, chars, bytes and the longest line.\n  With no FILE, read UTF-8 text from stdin.\n"
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        std.sys.Stdio.write_out(usage())?
+        return 0
+    }
+    if args.len() > 1 {
+        std.sys.Stdio.eprintln(usage())
+        return 2
+    }
+    let label = if args.len() == 1 { args[0] } else { "<stdin>" }
+    let text = if args.len() == 1 {
+        std.sys.Fs.read_text(args[0])?
+    } else {
+        std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+    }
+    std.sys.Stdio.write_out(format_stats(label, analyze(text)))?
+    0
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } { run()? }
+}
+
+test "empty text is all zeros" {
+    let s = analyze("")
+    assert s.lines == 0
+    assert s.words == 0
+    assert s.chars == 0
+    assert s.bytes == 0
+    assert s.longest_line == 0
+}
+
+test "counts a simple two-line text" {
+    let s = analyze("hello world\nsecond line here\n")
+    assert s.lines == 2
+    assert s.words == 5
+    assert s.chars == 29
+    assert s.bytes == 29
+    assert s.longest_line == 16
+}
+
+test "last line without a newline still counts" {
+    let s = analyze("one\ntwo three")
+    assert s.lines == 2
+    assert s.words == 3
+    assert s.longest_line == 9
+}
+
+test "extra whitespace does not invent words" {
+    let s = analyze("  a\t b \n\n  c  \n")
+    assert s.words == 3
+    assert s.lines == 3
+}
+
+test "chars are code points, bytes are UTF-8 bytes" {
+    let s = analyze("héllo world\n")
+    assert s.chars == 12
+    assert s.bytes == 13
+    assert s.words == 2
+    assert s.longest_line == 11
+}
+
+test "crlf line endings" {
+    let s = analyze("ab\r\ncde\r\n")
+    assert s.lines == 2
+    assert s.longest_line == 3
+}
+
+test "format is stable" {
+    let out = format_stats("demo.txt", analyze("hi there\n"))
+    assert out == "textstats: demo.txt\n  lines        1\n  words        2\n  chars        9\n  bytes        9\n  longest line 8\n"
+}
